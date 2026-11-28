@@ -53,6 +53,37 @@ function membresFamille(string $nom): array {
 	return FAMILLES_ECRITS[$nom] ?? [$nom];
 }
 
+/**
+ * Part minimale d'admissibles classés : une ligne dont moins de 40 % des admissibles sont classés est
+ * écartée (si l'information existe). Quand seule une petite partie des admissibles est classée
+ * (candidats ayant demandé l'école : Avenir Prépas, Banque CCINP, E3A « autres écoles »...), « 6e sur 17
+ * classés » ne veut pas dire « dans les 6 premiers de 355 inscrits ». Valeur tirée de la distribution
+ * observée (grands concours : 69 à 98 % ; concours problématiques : 27 à 43 %), seuil exact = jugement.
+ * Partagée par la page de sélectivité et le calcul de l'étalonnage.
+ */
+const PART_CLASSES_MINIMUM = 0.4;
+
+/** Écrit un nombre pour le SQL, avec le point décimal quelle que soit la locale du serveur. */
+function nombreSql(float $valeur): string {
+	$texte = rtrim(rtrim(number_format($valeur, 4, '.', ''), '0'), '.');
+	return $texte === '' ? '0' : $texte;
+}
+
+/**
+ * Conditions de qualité communes à tous les calculs de sélectivité (page, comparaison par école,
+ * étalonnage). Alias attendus : Note n, EcoleConcours ec. On écarte les lignes sans école rattachée ou
+ * sans rang cohérent, celles où trop peu d'admissibles sont classés, les concours inter-filières
+ * (le rang porte sur toutes les filières à la fois) et les concours ou formations réservés aux étrangers.
+ */
+function sqlFiltresQualite(): string {
+	return "
+				AND ec.Ecole IS NOT NULL
+				AND n.Integre > 0 AND n.RangMedian > 0 AND n.Inscrit > 0 AND n.RangMedian <= n.Inscrit
+				AND (n.Admissible IS NULL OR n.Admissible = 0 OR n.Classe >= " . nombreSql(PART_CLASSES_MINIMUM) . " * n.Admissible)
+				AND n.Concours NOT LIKE '%Inter-Fili_re%' AND n.Concours NOT LIKE '% Etr.%'
+				AND n.EcoleConcours NOT LIKE '% Etr.%' AND n.EcoleConcours NOT LIKE '% Etranger%'";
+}
+
 /** Remplace les lettres accentuées par leur lettre de base (octets UTF-8, sans mbstring). */
 function sansAccents(string $texte): string {
 	return strtr($texte, [
@@ -260,12 +291,7 @@ function chargerDonneesEtalonnage(PDO $db, int $nbAnnees = 4): array {
 			FROM Note n
 			INNER JOIN (SELECT DISTINCT Filiere, Concours, EcoleConcours, Ecole FROM EcoleConcours) ec
 				ON ec.Filiere = n.Filiere AND ec.Concours = n.Concours AND ec.EcoleConcours = n.EcoleConcours
-			WHERE n.An > (SELECT MAX(An) FROM Note) - :nbAnnees
-				AND ec.Ecole IS NOT NULL
-				AND n.Integre > 0 AND n.RangMedian > 0 AND n.Inscrit > 0 AND n.RangMedian <= n.Inscrit
-				AND (n.Admissible IS NULL OR n.Admissible = 0 OR n.Classe >= 0.4 * n.Admissible)
-				AND n.Concours NOT LIKE '%Inter-Fili_re%' AND n.Concours NOT LIKE '% Etr.%'
-				AND n.EcoleConcours NOT LIKE '% Etr.%' AND n.EcoleConcours NOT LIKE '% Etranger%'
+			WHERE n.An > (SELECT MAX(An) FROM Note) - :nbAnnees" . sqlFiltresQualite() . "
 			GROUP BY ec.Ecole, n.Concours, n.Filiere";
 	$stmt = $db->prepare($sql);
 	$stmt->execute([':nbAnnees' => $nbAnnees]);

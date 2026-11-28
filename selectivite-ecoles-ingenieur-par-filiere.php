@@ -89,16 +89,39 @@
 
 	$anneeLibelle = ($an === "toutes") ? "toutes les années (2016-2026)" : $an;
 
-	// en dessous de ce nombre d'intégrés, la médiane n'est pas représentative
-	// (5 en Allstar : beaucoup de couples école + filière n'ont que quelques intégrés)
+	// ======================================================================================
+	// RÉGLAGES : tous les seuils de la page sont ici. Ce sont des choix de jugement, pas des
+	// valeurs tirées d'une source : chacun est commenté avec son origine.
+	// (Les réglages de l'étalonnage - écoles-repères minimales, marge minimale, années prises en
+	// compte - sont dans php/etalonnage.php.)
+	// ======================================================================================
+
+	// Intégrés minimum pour classer une école : en dessous, la médiane est trop instable.
+	// 3 par défaut ; 5 en Allstar, où beaucoup de couples école + filière n'ont que quelques intégrés.
 	$integresMinimum = $modeAllstar ? 5 : 3;
 
-	// Fiabilité du rang : un rang n'est comparable au nombre d'inscrits que si le classement
-	// porte sur la plupart des admissibles. Quand seule une petite partie des admissibles est
-	// classée (candidats ayant demandé l'école : Avenir Prépas, Banque CCINP, E3A "autres écoles"...),
-	// "6e sur 17 classés" ne veut pas dire "dans les 6 premiers de 355 inscrits". Les lignes dont
-	// moins de 40 % des admissibles sont classés sont donc écartées (si l'information existe).
-	$partClassesMinimum = 0.4;
+	// Part minimale d'admissibles classés (voir PART_CLASSES_MINIMUM dans php/etalonnage.php).
+	$partClassesMinimum = PART_CLASSES_MINIMUM;
+
+	// Le dernier intégré n'est affiché que s'il est publié pour au moins cette part des intégrés de
+	// l'école ; sinon il ne représenterait qu'une partie de ses concours (cas d'ESIX et d'ENSTA Bretagne).
+	$couvertureDernierMinimum = 0.9;
+
+	// Bassin de candidats restreint (triangle) : un concours dont la liste d'inscription est plus petite
+	// que cette part du plus gros groupe de la même banque (même année et même filière). Réglé pour
+	// signaler l'École navale (818 inscrits contre 3 700 pour Centrale) ; en MP 2026 il ne signale qu'elle et l'EPF.
+	$partBassinRestreint = 0.25;
+
+	// Une école est dite « non étalonnée » ou « à bassin restreint » quand au moins cette part de ses
+	// intégrés vient de concours qui le sont.
+	$partIntegresMajoritaire = 0.5;
+
+	// Niveau de confiance de la fourchette : 1,96 = intervalle à 95 % (convention statistique).
+	$niveauConfiance = 1.96;
+
+	// Comparaison par école : le badge « la plus accessible » n'apparaît que si la première filière
+	// dépasse la suivante d'au moins ce facteur (20 %).
+	$ecartNetBadge = 1.2;
 
 	// Attributs data-* d'une ligne : valeurs de l'échelle étalonnée et leur fourchette, lues par le
 	// JavaScript en vue « échelle commune » (vue par défaut).
@@ -384,9 +407,9 @@
 		$logitMed = "LN((n.RangMedian / (n.Inscrit + 1)) / (1 - n.RangMedian / (n.Inscrit + 1)))";
 		$logitDer = "LN((n.Dernier / (n.Inscrit + 1)) / (1 - n.Dernier / (n.Inscrit + 1)))";
 		$dernierValide = "n.Dernier > 0 AND n.Dernier >= n.RangMedian AND n.Dernier <= n.Inscrit";
-		$etalMed = fn($signe) => "100 * SUM(n.Integre / (1 + EXP(-(" . $logitMed . " - " . $decalage . $signe . " 1.96 * " . $erreurEtal . ")))) / SUM(n.Integre)";
-		$etalDer = fn($signe) => "CASE WHEN SUM(CASE WHEN " . $dernierValide . " THEN n.Integre END) >= 0.9 * SUM(n.Integre)
-							THEN 100 * SUM(CASE WHEN " . $dernierValide . " THEN n.Integre / (1 + EXP(-(" . $logitDer . " - " . $decalage . $signe . " 1.96 * " . $erreurEtal . "))) END)
+		$etalMed = fn($signe) => "100 * SUM(n.Integre / (1 + EXP(-(" . $logitMed . " - " . $decalage . $signe . " " . nombreSql($niveauConfiance) . " * " . $erreurEtal . ")))) / SUM(n.Integre)";
+		$etalDer = fn($signe) => "CASE WHEN SUM(CASE WHEN " . $dernierValide . " THEN n.Integre END) >= " . nombreSql($couvertureDernierMinimum) . " * SUM(n.Integre)
+							THEN 100 * SUM(CASE WHEN " . $dernierValide . " THEN n.Integre / (1 + EXP(-(" . $logitDer . " - " . $decalage . $signe . " " . nombreSql($niveauConfiance) . " * " . $erreurEtal . "))) END)
 								/ SUM(CASE WHEN " . $dernierValide . " THEN n.Integre END)
 						END";
 		$colonnesEtal = ",
@@ -396,7 +419,7 @@
 					" . $etalDer("+ 0 *") . " AS SelectiviteEtalDernier,
 					" . $etalDer("-") . " AS EtalBasDernier,
 					" . $etalDer("+") . " AS EtalHautDernier,
-					CASE WHEN SUM(CASE WHEN " . $nonEtalonne . " THEN n.Integre END) >= 0.5 * SUM(n.Integre) THEN 1 ELSE 0 END AS NonEtalonne";
+					CASE WHEN SUM(CASE WHEN " . $nonEtalonne . " THEN n.Integre END) >= " . nombreSql($partIntegresMajoritaire) . " * SUM(n.Integre) THEN 1 ELSE 0 END AS NonEtalonne";
 		$jointureAllstar = "";
 
 		// Bassin de candidats restreint : une école dont le concours a une liste d'inscription propre,
@@ -408,8 +431,35 @@
 						FROM Note GROUP BY An, Filiere, Concours) pm
 					ON pm.An = n.An AND pm.Filiere = n.Filiere AND pm.Concours = n.Concours";
 		$colonneBassin = ",
-					CASE WHEN SUM(CASE WHEN n.Inscrit < 0.25 * pm.PoolMax THEN n.Integre END) >= 0.5 * SUM(n.Integre) THEN 1 ELSE 0 END AS BassinRestreint";
+					CASE WHEN SUM(CASE WHEN n.Inscrit < " . nombreSql($partBassinRestreint) . " * pm.PoolMax THEN n.Integre END) >= " . nombreSql($partIntegresMajoritaire) . " * SUM(n.Integre) THEN 1 ELSE 0 END AS BassinRestreint";
 		$triangleBassin = " <i class='bi bi-exclamation-triangle-fill text-warning' data-bs-toggle='tooltip' title='Bassin de candidats restreint : ce concours a une liste d&apos;inscription propre à l&apos;école, bien plus petite que celle des autres écoles de la même banque. Le pourcentage est à interpréter avec prudence.'></i>";
+
+		// ----------------------------------------------------------------------------------
+		// Morceaux SQL communs au classement des écoles et à la comparaison des filières d'une
+		// école : mêmes mesures, même source, mêmes filtres de qualité. Un correctif se fait ici,
+		// une seule fois.
+		// ----------------------------------------------------------------------------------
+		$dernierValideBrut = "n.Dernier > 0 AND n.Dernier >= n.RangMedian";
+		$colonnesMesures = "SUM(n.Integre) AS Integres,
+					SUM(n.Integre * n.RangMedian) / SUM(n.Integre) AS RangMedianMoyen,
+					100 * SUM(n.Integre * n.RangMedian / n.Inscrit) / SUM(n.Integre) AS SelectiviteMediane,
+					CASE WHEN SUM(CASE WHEN " . $dernierValideBrut . " THEN n.Integre END) >= " . nombreSql($couvertureDernierMinimum) . " * SUM(n.Integre)
+							THEN 100 * SUM(CASE WHEN " . $dernierValideBrut . " THEN n.Integre * n.Dernier / n.Inscrit END)
+								/ SUM(CASE WHEN " . $dernierValideBrut . " THEN n.Integre END)
+						END AS SelectiviteDernier" . $colonnesEtal . $colonneBassin;
+		$sqlSource = "FROM Note n
+				INNER JOIN (SELECT DISTINCT Filiere, Concours, EcoleConcours, Ecole FROM EcoleConcours) ec
+					ON ec.Filiere = n.Filiere AND ec.Concours = n.Concours AND ec.EcoleConcours = n.EcoleConcours
+				" . $jointureEtal . $jointureBassin;
+		$sqlFiltresQualite = sqlFiltresQualite();
+
+		// Filtre sur l'année, commun au classement et à la comparaison par école.
+		$filtreAn = "";
+		$paramsAn = [];
+		if ($an !== "toutes") {
+			$filtreAn = " AND n.An = :an";
+			$paramsAn[':an'] = $an;
+		}
 
 		if (!$modeEcole) {
 		// Agrégation par école. Le DISTINCT évite de compter deux fois une ligne de
@@ -431,11 +481,7 @@
 						AND j.Inscrit = n.Inscrit AND j.Integre = n.Integre AND j.RangMedian = n.RangMedian";
 			$filtreFiliere = " AND j.An IS NULL";
 		}
-		$filtreAn = "";
-		if ($an !== "toutes") {
-			$filtreAn = " AND n.An = :an";
-			$params[':an'] = $an;
-		}
+		$params = array_merge($params, $paramsAn);
 		// Filtre par spécialité : écoles ayant au moins une spécialité retenue (Decision = inclure)
 		// dans le domaine choisi ou dans l'un de ses domaines enfants.
 		$filtreDomaine = "";
@@ -458,25 +504,9 @@
 			$params[":cc" . $i] = $nomMembre;
 		}
 		if ($filtreConcours !== "") $filtreConcours = " AND n.Concours IN (" . $filtreConcours . ")";
-		$sql = "SELECT ec.Ecole, n.Filiere,
-					SUM(n.Integre) AS Integres,
-					SUM(n.Integre * n.RangMedian) / SUM(n.Integre) AS RangMedianMoyen,
-					100 * SUM(n.Integre * n.RangMedian / n.Inscrit) / SUM(n.Integre) AS SelectiviteMediane,
-					CASE WHEN SUM(CASE WHEN n.Dernier > 0 AND n.Dernier >= n.RangMedian THEN n.Integre END) >= 0.9 * SUM(n.Integre)
-							THEN 100 * SUM(CASE WHEN n.Dernier > 0 AND n.Dernier >= n.RangMedian THEN n.Integre * n.Dernier / n.Inscrit END)
-								/ SUM(CASE WHEN n.Dernier > 0 AND n.Dernier >= n.RangMedian THEN n.Integre END)
-						END AS SelectiviteDernier" . $colonnesEtal . $colonneBassin . "
-				FROM Note n
-				INNER JOIN (SELECT DISTINCT Filiere, Concours, EcoleConcours, Ecole FROM EcoleConcours) ec
-					ON ec.Filiere = n.Filiere AND ec.Concours = n.Concours AND ec.EcoleConcours = n.EcoleConcours
-				" . $jointureEtal . $jointureBassin . $jointureAllstar . "
-				WHERE 1 = 1" . $filtreFiliere . $filtreAn . $filtreDomaine . $filtreConcours . "
-					AND ec.Ecole IS NOT NULL
-					AND n.Integre > 0 AND n.RangMedian > 0 AND n.Inscrit > 0
-					AND n.RangMedian <= n.Inscrit
-					AND (n.Admissible IS NULL OR n.Admissible = 0 OR n.Classe >= " . $partClassesMinimum . " * n.Admissible)
-					AND n.Concours NOT LIKE '%Inter-Fili_re%'
-						AND n.Concours NOT LIKE '% Etr.%' AND n.EcoleConcours NOT LIKE '% Etr.%' AND n.EcoleConcours NOT LIKE '% Etranger%'
+		$sql = "SELECT ec.Ecole, n.Filiere, " . $colonnesMesures . "
+				" . $sqlSource . $jointureAllstar . "
+				WHERE 1 = 1" . $filtreFiliere . $filtreAn . $filtreDomaine . $filtreConcours . $sqlFiltresQualite . "
 				GROUP BY ec.Ecole, n.Filiere
 				HAVING SUM(n.Integre) >= :minimum
 				ORDER BY (SelectiviteDernier IS NULL), SelectiviteDernier ASC, SelectiviteMediane ASC, ec.Ecole ASC, n.Filiere ASC";
@@ -547,31 +577,10 @@
 
 		} else {
 			// Comparaison des filières pour une école : même calcul, regroupé par filière.
-			$params = [':ecole' => $ecoleChoisie];
-			$filtreAn = "";
-			if ($an !== "toutes") {
-				$filtreAn = " AND n.An = :an";
-				$params[':an'] = $an;
-			}
-			$sql = "SELECT n.Filiere,
-						SUM(n.Integre) AS Integres,
-						SUM(n.Place) AS Places,
-						SUM(n.Integre * n.RangMedian) / SUM(n.Integre) AS RangMedianMoyen,
-						100 * SUM(n.Integre * n.RangMedian / n.Inscrit) / SUM(n.Integre) AS SelectiviteMediane,
-						CASE WHEN SUM(CASE WHEN n.Dernier > 0 AND n.Dernier >= n.RangMedian THEN n.Integre END) >= 0.9 * SUM(n.Integre)
-							THEN 100 * SUM(CASE WHEN n.Dernier > 0 AND n.Dernier >= n.RangMedian THEN n.Integre * n.Dernier / n.Inscrit END)
-								/ SUM(CASE WHEN n.Dernier > 0 AND n.Dernier >= n.RangMedian THEN n.Integre END)
-						END AS SelectiviteDernier" . $colonnesEtal . $colonneBassin . "
-					FROM Note n
-					INNER JOIN (SELECT DISTINCT Filiere, Concours, EcoleConcours, Ecole FROM EcoleConcours) ec
-						ON ec.Filiere = n.Filiere AND ec.Concours = n.Concours AND ec.EcoleConcours = n.EcoleConcours
-					" . $jointureEtal . $jointureBassin . "
-					WHERE ec.Ecole = :ecole" . $filtreAn . "
-						AND n.Integre > 0 AND n.RangMedian > 0 AND n.Inscrit > 0
-						AND n.RangMedian <= n.Inscrit
-					AND (n.Admissible IS NULL OR n.Admissible = 0 OR n.Classe >= " . $partClassesMinimum . " * n.Admissible)
-						AND n.Concours NOT LIKE '%Inter-Fili_re%'
-						AND n.Concours NOT LIKE '% Etr.%' AND n.EcoleConcours NOT LIKE '% Etr.%' AND n.EcoleConcours NOT LIKE '% Etranger%'
+			$params = array_merge([':ecole' => $ecoleChoisie], $paramsAn);
+			$sql = "SELECT n.Filiere, SUM(n.Place) AS Places, " . $colonnesMesures . "
+					" . $sqlSource . "
+					WHERE ec.Ecole = :ecole" . $filtreAn . $sqlFiltresQualite . "
 					GROUP BY n.Filiere
 					ORDER BY (SelectiviteDernier IS NULL), SelectiviteDernier DESC, SelectiviteMediane DESC";
 			if ($debug) echo "SQL = " . escapeHtml($sql) . "<br>";
@@ -602,7 +611,7 @@
 						$valeursRepresentees[] = (float) $ligne['SelectiviteDernier'];
 					}
 				}
-				$ecartNet = (count($valeursRepresentees) >= 2) && ($valeursRepresentees[0] >= 1.2 * $valeursRepresentees[1]);
+				$ecartNet = (count($valeursRepresentees) >= 2) && ($valeursRepresentees[0] >= $ecartNetBadge * $valeursRepresentees[1]);
 				$maxSelectivite = max(array_filter(array_column($lignes, 'SelectiviteDernier'), fn($v) => $v !== null) ?: [0.1]);
 				$idTableau = '"#tableau-comparaison","filière;sélectivité médiane (%);rang médian moyen;dernier intégré (%);places;intégrés"';
 
