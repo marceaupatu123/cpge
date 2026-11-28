@@ -316,16 +316,22 @@ function enregistrerEtalonnage(PDO $db): array {
 	[$lignes, $formations, $ecoles] = chargerDonneesEtalonnage($db);
 	$resultat = calculerEtalonnage($lignes, niveauParEcole($formations, $ecoles));
 	$db->beginTransaction();
-	$db->exec("DELETE FROM ConcoursEtalonnage");
-	$stmt = $db->prepare("INSERT INTO ConcoursEtalonnage (Filiere, Concours, Decalage, Erreur, NbReperes, Reference)
-		VALUES (:filiere, :concours, :decalage, :erreur, :reperes, :reference)");
-	foreach ($resultat['groupes'] as $groupe) {
-		$stmt->execute([
-			':filiere' => $groupe['Filiere'], ':concours' => $groupe['Concours'],
-			':decalage' => $groupe['Decalage'], ':erreur' => $groupe['Erreur'],
-			':reperes' => $groupe['NbReperes'], ':reference' => $groupe['Reference'],
-		]);
+	try {
+		$db->exec("DELETE FROM ConcoursEtalonnage");
+		$stmt = $db->prepare("INSERT INTO ConcoursEtalonnage (Filiere, Concours, Decalage, Erreur, NbReperes, Reference)
+			VALUES (:filiere, :concours, :decalage, :erreur, :reperes, :reference)");
+		foreach ($resultat['groupes'] as $groupe) {
+			$stmt->execute([
+				':filiere' => $groupe['Filiere'], ':concours' => $groupe['Concours'],
+				':decalage' => $groupe['Decalage'], ':erreur' => $groupe['Erreur'],
+				':reperes' => $groupe['NbReperes'], ':reference' => $groupe['Reference'],
+			]);
+		}
+		$db->commit();
+	} catch (Throwable $e) {
+		// on garde l'ancienne table intacte plutôt qu'une table vide ou partielle
+		if ($db->inTransaction()) $db->rollBack();
+		throw $e;
 	}
-	$db->commit();
 	return $resultat;
 }

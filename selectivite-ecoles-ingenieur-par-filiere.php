@@ -26,6 +26,11 @@
 	// familles de concours partageant leurs écrits (Mines-Ponts / Mines-Télécom / TPE)
 	require_once "php/etalonnage.php";
 
+	// les ENS ont un traitement à part (triangle « bassin restreint »)
+	function estEns(string $nomEcole): bool {
+		return (bool) preg_match('/^(ENS\b|[ÉE]cole normale)/iu', $nomEcole);
+	}
+
 	// filière par défaut : MP (la plus représentée)
 	if ($filiere === "") {
 		$filiere = "mp";
@@ -249,6 +254,13 @@
 
 		<!-- choix de la filière et de l'année -->
 		<form method="get" class="row g-2 align-items-end" style="margin-bottom:20px;" aria-label="Choix de la filière et de l'année">
+			<?php if ($modeEcole) { // les menus désactivés ne sont pas envoyés : on garde leurs valeurs pour le retour au classement
+				foreach (['filiere', 'domaine', 'concours'] as $nomChamp) {
+					if (isset($_GET[$nomChamp]) && is_string($_GET[$nomChamp]) && $_GET[$nomChamp] !== '') {
+						echo '<input type="hidden" name="' . $nomChamp . '" value="' . escapeHtml($_GET[$nomChamp]) . '">';
+					}
+				}
+			} ?>
 			<div class="col-auto">
 				<label for="filiere" class="form-label mb-0">Filière</label>
 				<select id="filiere" name="filiere" class="form-select" onchange="this.form.submit()"<?php echo $modeEcole ? " disabled title=\"Désactivé : toutes les filières sont comparées pour l'école choisie\"" : ""; ?>>
@@ -318,7 +330,8 @@
 				?>
 				</select>
 			</div>
-			<noscript><div class="col-auto"><button type="submit" class="btn btn-primary">Afficher</button></div></noscript>
+			<noscript><div class="col-auto"><button type="submit" class="btn btn-primary">Afficher</button></div>
+			<div class="col-12 text-muted small">Sans JavaScript, les pourcentages affichés sont les valeurs brutes, sans la correction de l'échelle commune.</div></noscript>
 		</form>
 	</header>
 
@@ -556,7 +569,7 @@
 				$nomEcole = $ligne['Ecole'];
 				$filiereLigne = $modeAllstar ? strtolower($ligne['Filiere']) : $filiere;
 				$libelleLigne = $nomEcole . ($modeAllstar ? " (" . strtoupper($ligne['Filiere']) . ")" : "");
-				$ens = (bool) preg_match('/^(ENS\b|[ÉE]cole normale)/iu', $nomEcole);
+				$ens = estEns($nomEcole);
 				$largeurJauge = ($dernier === null) ? 0 : max(2, (int) round(60 * $dernier / max($maxSelectivite, 0.1)));
 				$urlDetail = 'detail-resultat-admission-par-ecole.php?origine=selectivite&amp;retour=' . rawurlencode($retourListe)
 					. '&amp;ecole=' . rawurlencode($nomEcole) . '&amp;filiere=' . rawurlencode($filiereLigne);
@@ -594,7 +607,7 @@
 				$lignes = [];
 			}
 
-			$ens = (bool) preg_match('/^(ENS\b|[ÉE]cole normale)/iu', $ecoleChoisie);
+			$ens = estEns($ecoleChoisie);
 			echo "<h2 class='h5'>" . escapeHtml($ecoleChoisie) . ($ens ? " *" : "") . " &ndash; sélectivité par filière, concours " . escapeHtml($anneeLibelle) . "</h2>";
 
 			if (count($lignes) < 1) {

@@ -17,8 +17,14 @@ if (PHP_SAPI !== 'cli') {
 include __DIR__ . "/fonctionConcours.php";
 include __DIR__ . "/etalonnage.php";
 
-$db = openDatabase();
-$resultat = enregistrerEtalonnage($db);
+try {
+	$db = openDatabase();
+	$resultat = enregistrerEtalonnage($db);
+} catch (Throwable $e) {
+	fwrite(STDERR, "Échec, la table ConcoursEtalonnage n'a pas été modifiée : " . $e->getMessage() . "\n"
+		. "(vérifie que ce PHP en ligne de commande a l'extension pdo_mysql et accède à la même base que le site)\n");
+	exit(1);
+}
 
 printf("Pente : %.4f ; dispersion résiduelle : %.3f (échelle logit)\n", $resultat['pente'], $resultat['sigma']);
 $etalonnes = 0;
