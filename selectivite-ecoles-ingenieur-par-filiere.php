@@ -86,6 +86,7 @@
 	$concoursIntrouvable = ($concoursChoisi !== "" && !in_array($concoursChoisi, $optionsConcours, true)) ? $concoursChoisi : "";
 	if ($concoursIntrouvable !== "") $concoursChoisi = "";
 	$membresConcours = ($concoursChoisi !== "") ? membresFamille($concoursChoisi) : [];
+
 	$anneeLibelle = ($an === "toutes") ? "toutes les années (2016-2026)" : $an;
 
 	// en dessous de ce nombre d'intégrés, la médiane n'est pas représentative
@@ -199,6 +200,7 @@
 				<li>on retire ce décalage des rangs de toutes les écoles du concours, par rapport à un concours de référence unique pour toutes les filières (le plus large concours étalonné, proche de la promotion entière), afin que les filières restent comparables entre elles ;</li>
 				<li>la valeur est affichée avec une <strong>fourchette à 95 %</strong>, sous forme d'un trait à côté du pourcentage : si les traits de deux écoles se recouvrent largement, on ne peut pas dire laquelle est la plus sélective.</li>
 			</ol>
+			<p><strong>Un contrôle sans DAUR.</strong> Pour les grandes banques nationales (Mines-Ponts, Mines-Télécom, Centrale-Supélec, CCINP), chaque candidat choisit à quels concours s'inscrire et les plus ambitieux s'inscrivent à davantage de concours : leurs groupes d'inscrits sont emboîtés, et un rang vaut à peu près le même rang dans la promotion entière. Rapporter le rang à la taille de la promotion, sans aucune note DAUR, donne pour ces concours le même ordre que l'échelle commune (par exemple, en MP, Centrale-Supélec environ 1,6 à 1,9 fois plus sélective que Télécom Paris selon la méthode). Cette lecture n'est pas proposée comme vue, car elle ne classe pas mieux et ne couvre ni les listes de Polytechnique et des ENS ni les concours de niche.</p>
 			<p>L'étalonnage est une estimation : deux écoles de concours différents dont les valeurs diffèrent de <strong>moins de 2 fois</strong> ne sont pas significativement différentes. Un concours ayant trop peu d'écoles-repères (moins de 3) est « non étalonné » : il n'est pas classé dans cette vue. Les décalages sont recalculés à chaque mise à jour des données, sur les 4 dernières années. Contrôle : en retirant une école et en la prédisant avec les autres, l'erreur reste de l'ordre de 0,5 en logit.</p>
 
 			<h2 class="h6 mt-3">3. Les filtres</h2>

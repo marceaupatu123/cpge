@@ -10,9 +10,11 @@
  *    plus y est bas, plus l'école est sélective dans ce concours ;
  *  - le "niveau moyen" DAUR (table Attractivite) sert d'ancre commune, car il est exprimé à
  *    l'échelle nationale ; on suppose y = b * t(niveau) + décalage(concours, filière) + bruit, où
- *    t(niveau) = logit(niveau / 100) : le niveau est une note bornée qui se tasse en haut (X 99, ENS
+ *    t(niveau) = logit((niveau + 0,5) / 101) : le niveau est une note bornée qui se tasse en haut (X 99, ENS
  *    Ulm 99, Mines Paris 97) ; sans cette dilatation, une relation linéaire écrase justement les
- *    meilleures écoles et sous-estime la force des banques d'élite (X-ENS) ;
+ *    meilleures écoles et sous-estime la force des banques d'élite (X-ENS). Ce choix d'échelle repose
+ *    sur la plausibilité du résultat (Polytechnique 9e avec l'échelle linéaire), pas sur un meilleur
+ *    ajustement : l'erreur de prédiction est même un peu plus élevée (0,51 contre 0,48 en logit) ;
  *  - la pente b est estimée à l'intérieur des concours (même pool de candidats), puis chaque
  *    concours reçoit un décalage : la moyenne, pondérée par les intégrés, de l'écart entre le y
  *    observé de ses écoles-repères et b * niveau ;
@@ -41,7 +43,7 @@ const FAMILLES_ECRITS = [
 /** Nom de la famille d'écrits d'un concours (ou le concours lui-même s'il n'en a pas). */
 function familleEcrits(string $concours): string {
 	foreach (FAMILLES_ECRITS as $famille => $membres) {
-		if (in_array($concours, $membres, true)) return $famille;
+		if (in_array(cleConcours($concours), array_map('cleConcours', $membres), true)) return $famille;
 	}
 	return $concours;
 }
@@ -51,19 +53,35 @@ function membresFamille(string $nom): array {
 	return FAMILLES_ECRITS[$nom] ?? [$nom];
 }
 
+/** Remplace les lettres accentuées par leur lettre de base (octets UTF-8, sans mbstring). */
+function sansAccents(string $texte): string {
+	return strtr($texte, [
+		'à' => 'a', 'â' => 'a', 'ä' => 'a', 'á' => 'a', 'ã' => 'a', 'À' => 'A', 'Â' => 'A', 'Ä' => 'A',
+		'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'É' => 'E', 'È' => 'E', 'Ê' => 'E', 'Ë' => 'E',
+		'î' => 'i', 'ï' => 'i', 'í' => 'i', 'Î' => 'I', 'Ï' => 'I',
+		'ô' => 'o', 'ö' => 'o', 'ó' => 'o', 'õ' => 'o', 'Ô' => 'O', 'Ö' => 'O',
+		'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ú' => 'u', 'Ù' => 'U', 'Û' => 'U', 'Ü' => 'U',
+		'ç' => 'c', 'Ç' => 'C', 'ñ' => 'n', 'œ' => 'oe', 'Œ' => 'OE', 'æ' => 'ae',
+	]);
+}
+
+/**
+ * Clé de comparaison d'un nom de concours : sans casse, sans accents, sans espaces aux extrémités.
+ * C'est l'équivalent de la collation utf8_general_ci de MySQL, qui considère comme identiques
+ * « Banque ENS PARIS-SACLAY » et « Banque ENS Paris-Saclay », ou « VETO » et « VÉTO » : deux
+ * orthographes du même concours doivent former UN seul groupe, sinon la clé primaire de la table
+ * ConcoursEtalonnage (Filiere, Concours) est violée à l'insertion.
+ */
+function cleConcours(string $nom): string {
+	return strtolower(trim(sansAccents($nom)));
+}
+
 /**
  * Rend un nom comparable : minuscules, sans accents ni ponctuation, mots séparés par un espace.
  */
 function normaliserNomEcole(string $nom): string {
 	// strtr (octets UTF-8) plutôt que mbstring, pour ne dépendre d'aucune extension PHP
-	$nom = strtr(str_replace(['’', "'"], ' ', $nom), [
-		'à' => 'a', 'â' => 'a', 'ä' => 'a', 'á' => 'a', 'ã' => 'a', 'À' => 'a', 'Â' => 'a', 'Ä' => 'a',
-		'é' => 'e', 'è' => 'e', 'ê' => 'e', 'ë' => 'e', 'É' => 'e', 'È' => 'e', 'Ê' => 'e', 'Ë' => 'e',
-		'î' => 'i', 'ï' => 'i', 'í' => 'i', 'Î' => 'i', 'Ï' => 'i',
-		'ô' => 'o', 'ö' => 'o', 'ó' => 'o', 'õ' => 'o', 'Ô' => 'o', 'Ö' => 'o',
-		'ù' => 'u', 'û' => 'u', 'ü' => 'u', 'ú' => 'u', 'Ù' => 'u', 'Û' => 'u', 'Ü' => 'u',
-		'ç' => 'c', 'Ç' => 'c', 'ñ' => 'n', 'œ' => 'oe', 'Œ' => 'oe', 'æ' => 'ae',
-	]);
+	$nom = sansAccents(str_replace(['’', "'"], ' ', $nom));
 	$nom = preg_replace('/[^a-z0-9 ]+/', ' ', strtolower($nom));
 	return trim(preg_replace('/\s+/', ' ', $nom));
 }
@@ -130,11 +148,12 @@ function calculerEtalonnage(array $lignes, array $niveaux, int $reperesMin = 3, 
 	$reperes = [];
 	$membres = []; // concours réels de chaque groupe (famille d'écrits)
 	foreach ($lignes as $ligne) {
-		$cle = $ligne['Filiere'] . "\x1f" . familleEcrits($ligne['Concours']);
+		$cle = $ligne['Filiere'] . "\x1f" . cleConcours(familleEcrits($ligne['Concours']));
 		if (!isset($groupes[$cle])) {
 			$groupes[$cle] = ['Filiere' => $ligne['Filiere'], 'Concours' => familleEcrits($ligne['Concours']), 'poidsInscrit' => 0.0, 'poids' => 0.0];
 		}
-		$membres[$cle][$ligne['Concours']] = true;
+		// une seule entrée par concours, quelle que soit l'orthographe (première rencontrée conservée)
+		if (!isset($membres[$cle][cleConcours($ligne['Concours'])])) $membres[$cle][cleConcours($ligne['Concours'])] = $ligne['Concours'];
 		$groupes[$cle]['poids'] += $ligne['Poids'];
 		$groupes[$cle]['poidsInscrit'] += $ligne['Poids'] * $ligne['Inscrit'];
 		if (isset($niveaux[$ligne['Ecole']])) {
@@ -215,7 +234,7 @@ function calculerEtalonnage(array $lignes, array $niveaux, int $reperesMin = 3, 
 			$erreur = max($erreur, $plancher);
 			$estReference = ($cle === $cleRef) ? 1 : 0;
 		}
-		foreach (array_keys($membres[$cle]) as $concours) {
+		foreach ($membres[$cle] as $concours) {
 			$resultat[] = [
 				'Filiere' => $filiere, 'Concours' => $concours,
 				'Decalage' => $decalage, 'Erreur' => $erreur, 'NbReperes' => $nbReperes, 'Reference' => $estReference,
